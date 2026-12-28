@@ -23,7 +23,7 @@ jobs:
         run: go test ./... -v 2>&1 | tail -80
 
       - name: build
-        run: CGO_ENABLED=0 go build -trimpath -o /tmp/stepgen ./cmd/stepgen
+        run: CGO_ENABLED=0 go build -buildvcs=false -trimpath -o /tmp/stepgen ./cmd/stepgen
 
       - name: a trapezoidal move
         run: /tmp/stepgen --steps 10000 --vmax 2000 --accel 20000 | tee /tmp/trapezoid.txt

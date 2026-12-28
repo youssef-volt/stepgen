@@ -4,7 +4,7 @@ WORKDIR /src
 COPY go.mod ./
 COPY internal ./internal
 COPY cmd ./cmd
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /stepgen ./cmd/stepgen \
+RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /stepgen ./cmd/stepgen \
  && go test ./...
 
 FROM scratch
