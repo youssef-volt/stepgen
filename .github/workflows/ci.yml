@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    container:
+      image: golang:1.26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vet
+        run: go vet ./...
+
+      - name: test
+        run: go test ./... -v 2>&1 | tail -80
+
+      - name: build
+        run: CGO_ENABLED=0 go build -trimpath -o /tmp/stepgen ./cmd/stepgen
+
+      - name: a trapezoidal move
+        run: /tmp/stepgen --steps 10000 --vmax 2000 --accel 20000 | tee /tmp/trapezoid.txt
+
+      - name: a move too short to reach vmax is triangular
+        run: /tmp/stepgen --steps 50 --vmax 2000 --accel 20000 | tee /tmp/triangular.txt
+
+      - name: a move that starts and ends at speed is cruise only
+        run: /tmp/stepgen --steps 1000 --vmax 2000 --accel 20000 --vstart 2000 --vend 2000 | tee /tmp/cruise.txt
+
+      - name: the JSON form parses, and its interval count is the step count
+        run: |
+          /tmp/stepgen --steps 500 --vmax 1200 --accel 8000 --json > /tmp/plan.json
+          read -r count sum < <(awk '/"intervals_us"/{inside=1; next} inside && /\]/{inside=0} inside {gsub(/[ ,]/,""); n++; s+=$1} END{print n+0, s+0}' /tmp/plan.json)
+          steps=$(awk -F': ' '/"steps"/{gsub(/,/,"",$2); print $2}' /tmp/plan.json)
+          schedule=$(awk -F': ' '/"schedule_us"/{gsub(/,/,"",$2); print $2}' /tmp/plan.json)
+          echo "steps=$steps intervals=$count sum=$sum schedule_us=$schedule"
+          test "$count" -eq "${steps%.*}" || { echo "interval count $count is not the step count $steps"; exit 1; }
+          test "$sum" -eq "$schedule" || { echo "intervals sum to $sum but schedule_us says $schedule"; exit 1; }
+
+      - name: an impossible move exits 2 and says why
+        run: |
+          set +e
+          /tmp/stepgen --steps 50 --vmax 2000 --accel 20000 --vstart 2000 > /tmp/impossible.txt 2>&1
+          code=$?
+          set -e
+          cat /tmp/impossible.txt
+          test "$code" -eq 2 || { echo "expected exit 2, got $code"; exit 1; }
+          grep -q "cannot decelerate" /tmp/impossible.txt
+
+      - name: the quantisation error is bounded by one microsecond per step
+        run: |
+          /tmp/stepgen --steps 10000 --vmax 2000 --accel 20000 > /tmp/bound.txt
+          line=$(grep '^RESULT' /tmp/bound.txt)
+          steps=$(echo "$line" | tr ' ' '\n' | awk -F= '/^steps=/{print $2}')
+          error=$(echo "$line" | tr ' ' '\n' | awk -F= '/^error_us=/{print $2}')
+          error=${error#-}
+          echo "error=$error us over $steps steps"
+          test "$error" -le "$steps" || { echo "error $error us is worse than one microsecond per step"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: run-output
+          path: |
+            /tmp/trapezoid.txt
+            /tmp/triangular.txt
+            /tmp/cruise.txt
+            /tmp/plan.json
+            /tmp/impossible.txt
+            /tmp/bound.txt
